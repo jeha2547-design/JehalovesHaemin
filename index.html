@@ -195,6 +195,39 @@
   .km-modal-head { display:flex; align-items:center; justify-content:space-between; margin-bottom: 14px; }
   .km-modal-title { font-family: 'Noto Serif KR', serif; font-size: 18px; font-weight: 700; margin:0; }
   .km-modal-close { cursor:pointer; font-size: 20px; color: var(--muted); border:none; background:none; line-height:1; }
+  .km-lock-overlay {
+    position: fixed; inset: 0; z-index: 3000;
+    background: linear-gradient(160deg, #FBF3E6 0%, #F6E7EC 55%, #F2DCE6 100%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+    padding: 20px;
+  }
+  .km-lock-heart { font-size: 46px; color: #C1436B; line-height: 1; filter: drop-shadow(0 4px 10px rgba(193,67,107,0.25)); }
+  .km-lock-title { font-family: 'Noto Serif KR', serif; font-size: 19px; font-weight: 700; color: #2B2A25; text-align: center; }
+  .km-lock-sub { font-size: 12.5px; color: #8A8270; text-align: center; margin-top: -10px; }
+  .km-lock-boxes { display: flex; gap: 12px; }
+  .km-lock-box {
+    width: 48px; height: 58px; border: 2px solid #D9CDAE; border-radius: 12px;
+    text-align: center; font-size: 24px; font-weight: 700; color: #2B2A25;
+    background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+  .km-lock-box:focus { outline: none; border-color: #C1436B; }
+  .km-lock-box.filled { border-color: #C1436B; }
+  .km-lock-box.km-lock-error { border-color: #C0392B; animation: km-shake 0.35s; }
+  @keyframes km-shake {
+    0%, 100% { transform: translateX(0); }
+    20% { transform: translateX(-7px); }
+    40% { transform: translateX(7px); }
+    60% { transform: translateX(-5px); }
+    80% { transform: translateX(5px); }
+  }
+  .km-lock-error-msg { color: #C0392B; font-size: 12px; height: 16px; }
+  .km-pin-setup-boxes { display: flex; gap: 8px; margin: 8px 0; }
+  .km-pin-setup-box {
+    width: 38px; height: 46px; border: 2px solid var(--line); border-radius: 9px;
+    text-align: center; font-size: 20px; font-weight: 700; color: var(--ink); background: #fff;
+  }
+  .km-pin-setup-box:focus { outline: none; border-color: var(--heart); }
   .km-cal-grid { display:grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .km-cal-month { border:1px solid var(--line); border-radius:8px; padding:6px; background:#fff; }
   .km-cal-month-title { font-size: 11px; font-weight:700; text-align:center; margin-bottom:4px; color: var(--ink); }
@@ -453,6 +486,7 @@
   const BG_PRESETS = ['#EDE7D6', '#F5E4E8', '#E4EEEA', '#EDE6F5', '#E7EDF5', '#2B2A25'];
 
   const root = document.getElementById('km-app');
+  root.style.visibility = 'hidden';
   const svg = root.querySelector('#km-svg');
   const zoomLayer = root.querySelector('#km-zoom-layer');
   const mapWrap = root.querySelector('#km-map-wrap');
@@ -1840,6 +1874,66 @@
     applyBackground();
   }
 
+  // ---------- App lock (4-digit PIN) ----------
+  const LOCK_KEY = 'km-lock-pin';
+  function getLockPin() { try { return localStorage.getItem(LOCK_KEY); } catch (e) { return null; } }
+  function setLockPin(pin) { try { localStorage.setItem(LOCK_KEY, pin); } catch (e) {} }
+  function clearLockPin() { try { localStorage.removeItem(LOCK_KEY); } catch (e) {} }
+
+  function wirePinBoxes(boxes, onComplete) {
+    boxes.forEach((box, i) => {
+      box.addEventListener('input', () => {
+        box.value = box.value.replace(/[^0-9]/g, '').slice(0, 1);
+        box.classList.toggle('filled', !!box.value);
+        if (box.value && i < boxes.length - 1) boxes[i + 1].focus();
+        const code = boxes.map(b => b.value).join('');
+        if (code.length === boxes.length) onComplete(code);
+      });
+      box.addEventListener('keydown', (e) => {
+        if (e.key === 'Backspace' && !box.value && i > 0) boxes[i - 1].focus();
+      });
+    });
+  }
+
+  function showLockScreen(onSuccess) {
+    const overlay = document.createElement('div');
+    overlay.className = 'km-lock-overlay';
+    overlay.innerHTML =
+      '<div class="km-lock-heart">♥</div>' +
+      '<div class="km-lock-title">제하<span style="color:#C1436B;">♥</span>해민 데이트 지도</div>' +
+      '<div class="km-lock-sub">비밀번호 4자리를 입력해주세요</div>' +
+      '<div class="km-lock-boxes"></div>' +
+      '<div class="km-lock-error-msg"></div>';
+    document.body.appendChild(overlay);
+    const boxesWrap = overlay.querySelector('.km-lock-boxes');
+    const errorMsg = overlay.querySelector('.km-lock-error-msg');
+    const boxes = [];
+    for (let i = 0; i < 4; i++) {
+      const box = document.createElement('input');
+      box.className = 'km-lock-box';
+      box.setAttribute('maxlength', '1');
+      box.setAttribute('inputmode', 'numeric');
+      box.setAttribute('pattern', '[0-9]*');
+      box.setAttribute('autocomplete', 'off');
+      boxesWrap.appendChild(box);
+      boxes.push(box);
+    }
+    wirePinBoxes(boxes, (code) => {
+      if (code === getLockPin()) {
+        overlay.remove();
+        onSuccess();
+      } else {
+        errorMsg.textContent = '비밀번호가 틀렸어요. 다시 입력해주세요.';
+        boxes.forEach(b => { b.classList.add('km-lock-error'); });
+        setTimeout(() => {
+          boxes.forEach(b => { b.classList.remove('km-lock-error', 'filled'); b.value = ''; });
+          boxes[0].focus();
+        }, 400);
+      }
+    });
+    setTimeout(() => boxes[0].focus(), 50);
+  }
+
   function openSettingsModal() {
     modal.innerHTML = '';
     const head = document.createElement('div');
@@ -1975,6 +2069,62 @@
       row3.appendChild(connBtn);
     }
     modal.appendChild(row3);
+
+    const rowLock = document.createElement('div');
+    rowLock.className = 'km-settings-row';
+    rowLock.innerHTML = '<label>🔒 앱 잠금</label>';
+    const currentPin = getLockPin();
+    if (currentPin) {
+      const status = document.createElement('div');
+      status.className = 'km-photo-hint';
+      status.style.marginBottom = '6px';
+      status.textContent = '비밀번호가 설정되어 있어요. 앱을 열 때마다 입력해야 해요.';
+      rowLock.appendChild(status);
+      const disableBtn = document.createElement('button');
+      disableBtn.className = 'km-btn danger';
+      disableBtn.style.width = 'auto';
+      disableBtn.style.display = 'inline-block';
+      disableBtn.textContent = '잠금 해제';
+      disableBtn.addEventListener('click', () => {
+        if (!confirm('앱 잠금을 해제할까요?')) return;
+        clearLockPin();
+        try { sessionStorage.removeItem('km-unlocked'); } catch (e) {}
+        openSettingsModal();
+      });
+      rowLock.appendChild(disableBtn);
+    } else {
+      const hint = document.createElement('div');
+      hint.className = 'km-photo-hint';
+      hint.style.marginBottom = '8px';
+      hint.textContent = '4자리 비밀번호를 설정하면, 앱을 열 때마다 입력해야 볼 수 있어요.';
+      rowLock.appendChild(hint);
+
+      const setupBoxes = document.createElement('div');
+      setupBoxes.className = 'km-pin-setup-boxes';
+      const boxes = [];
+      for (let i = 0; i < 4; i++) {
+        const box = document.createElement('input');
+        box.className = 'km-pin-setup-box';
+        box.setAttribute('maxlength', '1');
+        box.setAttribute('inputmode', 'numeric');
+        box.setAttribute('pattern', '[0-9]*');
+        box.setAttribute('autocomplete', 'off');
+        setupBoxes.appendChild(box);
+        boxes.push(box);
+      }
+      rowLock.appendChild(setupBoxes);
+      const setupMsg = document.createElement('div');
+      setupMsg.className = 'km-photo-hint';
+      setupMsg.textContent = '숫자 4자리를 입력하면 자동으로 설정돼요.';
+      rowLock.appendChild(setupMsg);
+
+      wirePinBoxes(boxes, (code) => {
+        setLockPin(code);
+        alert('비밀번호가 설정됐어요. 다음에 앱을 열면 입력해야 해요.');
+        openSettingsModal();
+      });
+    }
+    modal.appendChild(rowLock);
 
     const row4 = document.createElement('div');
     row4.className = 'km-settings-row';
@@ -2743,6 +2893,17 @@
     banner.innerHTML = '';
     banner.appendChild(card);
     banner.style.display = 'block';
+  }
+
+  const _lockPin = getLockPin();
+  const _sessionUnlocked = (() => { try { return sessionStorage.getItem('km-unlocked') === '1'; } catch (e) { return false; } })();
+  if (_lockPin && !_sessionUnlocked) {
+    showLockScreen(() => {
+      root.style.visibility = 'visible';
+      try { sessionStorage.setItem('km-unlocked', '1'); } catch (e) {}
+    });
+  } else {
+    root.style.visibility = 'visible';
   }
 })();
 </script>
