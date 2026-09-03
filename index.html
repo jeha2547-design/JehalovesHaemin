@@ -668,7 +668,6 @@
 
   // ---------- Timeline ----------
   let timelineYear = null;
-  let calSelectedDate = null;
   let timelineMode = 'year'; // 'year' | 'region'
   let expandedTimelineRegions = new Set();
 
@@ -803,11 +802,7 @@
           cell.style.background = hasPhoto ? colorForYear(yearNum) : '#C9BFA0';
           cell.title = dateMap[dateStr].map(id => nameOf[id]).join(', ') + (hasPhoto ? '' : ' (사진 미업로드)');
         }
-        cell.addEventListener('click', async () => {
-          calSelectedDate = dateStr;
-          await toggleIntimacy(dateStr);
-          renderTimelineModal();
-        });
+        cell.addEventListener('click', () => openDayModal(dateStr));
         daysWrap.appendChild(cell);
       }
       monthBlock.appendChild(daysWrap);
@@ -820,55 +815,161 @@
     legend.innerHTML =
       '<span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:' + colorForYear(yearNum) + ';display:inline-block;"></span>사진 있음</span>' +
       '<span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:#C9BFA0;display:inline-block;"></span>사진 미업로드</span>' +
-      '<span style="display:flex;align-items:center;gap:4px;"><span style="color:#C1436B;font-size:11px;">♥</span>날짜 클릭 시 표시/해제</span>';
+      '<span style="display:flex;align-items:center;gap:4px;"><span style="color:#C1436B;font-size:11px;">♥</span>표시된 날 · 날짜 클릭 시 상세보기</span>';
     modal.appendChild(legend);
+  }
 
-    const infoBox = document.createElement('div');
-    infoBox.className = 'km-photo-hint';
-    infoBox.style.cssText = 'margin-top:10px; min-height:16px; font-size:12px;';
-    modal.appendChild(infoBox);
+  async function openDayModal(dateStr) {
+    const ids = Object.keys(visitDates).filter(id => (visitDates[id] || []).includes(dateStr));
+    await renderDayModal(dateStr, ids);
+    modalOverlay.classList.add('open');
+  }
 
-    function showCalDayInfo(dateStr, ids) {
-      infoBox.innerHTML = '';
-      const label = document.createElement('div');
-      label.style.cssText = 'font-weight:700; color:var(--ink); margin-bottom:6px; font-size:13px;';
-      label.textContent = formatDateKrFull(dateStr);
-      infoBox.appendChild(label);
-      ids.forEach(id => {
-        const row = document.createElement('div');
-        row.style.cssText = 'margin-bottom:8px;';
-        const chip = document.createElement('span');
-        chip.className = 'km-chip';
-        chip.style.background = colorForYear(yearNum);
-        chip.style.cursor = 'pointer';
-        chip.textContent = nameOf[id];
-        chip.addEventListener('click', () => openPhotoModal(id));
-        row.appendChild(chip);
+  async function renderDayModal(dateStr, ids) {
+    modal.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'km-modal-head';
+    const titleWrap = document.createElement('div');
+    titleWrap.style.cssText = 'display:flex; align-items:center; gap:8px;';
+    const backBtn = document.createElement('button');
+    backBtn.className = 'km-modal-close';
+    backBtn.textContent = '←';
+    backBtn.title = '달력으로';
+    backBtn.addEventListener('click', () => renderTimelineModal());
+    titleWrap.appendChild(backBtn);
+    const titleEl = document.createElement('p');
+    titleEl.className = 'km-modal-title';
+    titleEl.style.margin = '0';
+    titleEl.textContent = formatDateKrFull(dateStr);
+    titleWrap.appendChild(titleEl);
+    head.appendChild(titleWrap);
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'km-modal-close';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', closeModal);
+    head.appendChild(closeBtn);
+    modal.appendChild(head);
 
-        const dayPhotos = (regionPhotosCache[id] || []).filter(p => p.date === dateStr);
-        if (dayPhotos.length > 0) {
-          const photoRow = document.createElement('div');
-          photoRow.style.cssText = 'display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;';
-          dayPhotos.forEach(p => {
-            const img = document.createElement('img');
-            img.src = p.src;
-            img.style.cssText = 'width:56px; height:56px; object-fit:cover; border-radius:6px; cursor:pointer;';
-            img.addEventListener('click', () => openPhotoModal(id));
-            photoRow.appendChild(img);
-          });
-          row.appendChild(photoRow);
-        } else {
-          const noPhoto = document.createElement('div');
-          noPhoto.style.cssText = 'font-size:11px; color:var(--muted); margin-top:4px;';
-          noPhoto.textContent = '📷 이 날짜엔 아직 사진이 없어요.';
-          row.appendChild(noPhoto);
-        }
-        infoBox.appendChild(row);
+    const heartRow = document.createElement('div');
+    heartRow.style.cssText = 'margin-bottom: 14px;';
+    const isMarked = intimacyDates.includes(dateStr);
+    const heartBtn = document.createElement('button');
+    heartBtn.textContent = isMarked ? '♥ 표시됨' : '♡ 표시하기';
+    heartBtn.style.cssText = 'border:1px solid ' + (isMarked ? 'var(--heart)' : 'var(--line)') +
+      '; background:' + (isMarked ? 'var(--heart)' : '#fff') + '; color:' + (isMarked ? '#fff' : 'var(--ink)') +
+      '; border-radius:999px; padding:7px 16px; font-size:12.5px; cursor:pointer; font-weight:600;';
+    heartBtn.addEventListener('click', async () => {
+      await toggleIntimacy(dateStr);
+      renderDayModal(dateStr, ids);
+    });
+    heartRow.appendChild(heartBtn);
+    modal.appendChild(heartRow);
+
+    if (ids.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'km-empty';
+      empty.textContent = '이 날짜엔 방문 기록이 없어요.';
+      modal.appendChild(empty);
+
+      const datalist = document.createElement('datalist');
+      datalist.id = 'km-day-region-list';
+      REGIONS.forEach(r => { const opt = document.createElement('option'); opt.value = r.name; datalist.appendChild(opt); });
+      modal.appendChild(datalist);
+
+      const addRow = document.createElement('div');
+      addRow.style.cssText = 'display:flex; gap:8px; margin-top:12px;';
+      const input = document.createElement('input');
+      input.setAttribute('list', 'km-day-region-list');
+      input.placeholder = '지역 검색해서 방문 기록 추가';
+      input.style.cssText = 'flex:1; padding:8px 10px; border:1px solid var(--line); border-radius:7px; font-size:12.5px;';
+      const addBtn = document.createElement('button');
+      addBtn.className = 'km-btn';
+      addBtn.style.width = 'auto';
+      addBtn.textContent = '추가';
+      addBtn.addEventListener('click', async () => {
+        const rid = resolveRegionByName(input.value);
+        if (!rid) { alert('목록에 있는 지역 이름을 정확히 선택해주세요.'); return; }
+        await addVisitDate(rid, dateStr);
+        const newIds = Object.keys(visitDates).filter(id => (visitDates[id] || []).includes(dateStr));
+        renderDayModal(dateStr, newIds);
       });
+      addRow.appendChild(input);
+      addRow.appendChild(addBtn);
+      modal.appendChild(addRow);
+      return;
     }
 
-    if (calSelectedDate && dateMap[calSelectedDate]) {
-      showCalDayInfo(calSelectedDate, dateMap[calSelectedDate]);
+    for (const id of ids) {
+      const section = document.createElement('div');
+      section.style.cssText = 'border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px;';
+      const nameEl = document.createElement('div');
+      nameEl.style.cssText = 'font-weight:700; font-size:13.5px; margin-bottom:8px;';
+      nameEl.textContent = nameOf[id];
+      section.appendChild(nameEl);
+
+      let photos = [];
+      try { photos = await loadPhotosFor(id); } catch (e) {}
+      const dayPhotoIdx = [];
+      photos.forEach((p, i) => { if (p.date === dateStr) dayPhotoIdx.push(i); });
+
+      const grid = document.createElement('div');
+      grid.className = 'km-photo-grid';
+      dayPhotoIdx.forEach(idx => {
+        const p = photos[idx];
+        const thumb = document.createElement('div');
+        thumb.className = 'km-photo-thumb';
+        const img = document.createElement('img');
+        img.src = p.src;
+        thumb.appendChild(img);
+        const rm = document.createElement('div');
+        rm.className = 'rm';
+        rm.textContent = '×';
+        rm.addEventListener('click', async () => {
+          photos = photos.filter((_, i2) => i2 !== idx);
+          await savePhotosFor(id, photos);
+          render();
+          renderDayModal(dateStr, ids);
+        });
+        thumb.appendChild(rm);
+        grid.appendChild(thumb);
+      });
+      if (dayPhotoIdx.length === 0) {
+        const noPhoto = document.createElement('div');
+        noPhoto.style.cssText = 'font-size:11.5px; color:var(--muted); margin-bottom:8px;';
+        noPhoto.textContent = '📷 이 날짜엔 아직 사진이 없어요.';
+        section.appendChild(noPhoto);
+      } else {
+        section.appendChild(grid);
+      }
+
+      if (photos.length < MAX_PHOTOS) {
+        const fileLabel = document.createElement('label');
+        fileLabel.className = 'km-file-btn';
+        fileLabel.style.marginTop = '8px';
+        fileLabel.textContent = '+ 이 날짜 사진 추가';
+        const fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'image/*';
+        fileInput.multiple = true;
+        fileInput.style.display = 'none';
+        fileInput.addEventListener('change', async (e) => {
+          const files = Array.from(e.target.files).slice(0, MAX_PHOTOS - photos.length);
+          for (const file of files) {
+            try {
+              const src = await resizeImageFile(file, MAX_DIM, JPEG_QUALITY);
+              photos.push({ date: dateStr, src: src });
+            } catch (err) {}
+          }
+          try {
+            await savePhotosFor(id, photos);
+            render();
+            renderDayModal(dateStr, ids);
+          } catch (err) { alert('사진 저장에 실패했어요. 용량이 너무 클 수 있어요.'); }
+        });
+        fileLabel.appendChild(fileInput);
+        section.appendChild(fileLabel);
+      }
+      modal.appendChild(section);
     }
   }
 
@@ -955,7 +1056,6 @@
 
   function openTimelineModal() {
     timelineYear = null;
-    calSelectedDate = null;
     renderTimelineModal();
   }
 
