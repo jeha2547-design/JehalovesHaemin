@@ -239,7 +239,9 @@
   .km-cal-month-title { font-size: 11px; font-weight:700; text-align:center; margin-bottom:4px; color: var(--ink); }
   .km-cal-weekdays { display:grid; grid-template-columns: repeat(7,1fr); font-size: 8px; color: var(--muted); text-align:center; margin-bottom:2px; }
   .km-cal-days { display:grid; grid-template-columns: repeat(7,1fr); gap:1px; }
-  .km-cal-day { aspect-ratio:1; display:flex; align-items:center; justify-content:center; font-size: 9px; border-radius:3px; color: var(--ink); }
+  .km-cal-day { position:relative; aspect-ratio:1; display:flex; align-items:center; justify-content:center; font-size: 9px; border-radius:3px; color: var(--ink); cursor:pointer; }
+  .km-cal-day:hover { outline: 1px solid var(--line); }
+  .km-cal-day .heart-mark { position:absolute; top:-3px; right:-1px; font-size:7px; color:#C1436B; line-height:1; }
   .km-cal-day.empty { visibility:hidden; }
   .km-cal-day.visited { cursor:pointer; color:#fff; font-weight:700; }
   .km-cal-day.visited:hover { outline: 1.5px solid var(--ink); }
@@ -482,6 +484,7 @@
   const STORAGE_KEY = 'km-visited-v2';
   const STORAGE_KEY_LEGACY = 'km-visited-v1';
   const DATES_KEY = 'km-dates-v1';
+  const INTIMACY_KEY = 'km-intimacy-v1';
   const SETTINGS_KEY = 'km-settings-v1';
   const PHOTO_PREFIX = 'km-photo:';
   const MAX_PHOTOS = 4;
@@ -665,6 +668,7 @@
 
   // ---------- Timeline ----------
   let timelineYear = null;
+  let calSelectedDate = null;
   let timelineMode = 'year'; // 'year' | 'region'
   let expandedTimelineRegions = new Set();
 
@@ -781,18 +785,29 @@
         empty.className = 'km-cal-day empty';
         daysWrap.appendChild(empty);
       }
+      const intimacySet = new Set(intimacyDates);
       for (let day = 1; day <= daysInMonth; day++) {
         const dateStr = yearNum + '-' + String(m + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
         const cell = document.createElement('div');
         cell.className = 'km-cal-day';
         cell.textContent = day;
+        if (intimacySet.has(dateStr)) {
+          const heart = document.createElement('span');
+          heart.className = 'heart-mark';
+          heart.textContent = '♥';
+          cell.appendChild(heart);
+        }
         if (dateMap[dateStr]) {
           cell.classList.add('visited');
           const hasPhoto = dayHasPhoto(dateStr, dateMap[dateStr]);
           cell.style.background = hasPhoto ? colorForYear(yearNum) : '#C9BFA0';
           cell.title = dateMap[dateStr].map(id => nameOf[id]).join(', ') + (hasPhoto ? '' : ' (사진 미업로드)');
-          cell.addEventListener('click', () => showCalDayInfo(dateStr, dateMap[dateStr]));
         }
+        cell.addEventListener('click', async () => {
+          calSelectedDate = dateStr;
+          await toggleIntimacy(dateStr);
+          renderTimelineModal();
+        });
         daysWrap.appendChild(cell);
       }
       monthBlock.appendChild(daysWrap);
@@ -801,10 +816,11 @@
     modal.appendChild(grid);
 
     const legend = document.createElement('div');
-    legend.style.cssText = 'display:flex; gap:14px; margin-top:8px; font-size:10.5px; color:var(--muted); align-items:center;';
+    legend.style.cssText = 'display:flex; gap:14px; margin-top:8px; font-size:10.5px; color:var(--muted); align-items:center; flex-wrap:wrap;';
     legend.innerHTML =
       '<span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:' + colorForYear(yearNum) + ';display:inline-block;"></span>사진 있음</span>' +
-      '<span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:#C9BFA0;display:inline-block;"></span>사진 미업로드</span>';
+      '<span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:#C9BFA0;display:inline-block;"></span>사진 미업로드</span>' +
+      '<span style="display:flex;align-items:center;gap:4px;"><span style="color:#C1436B;font-size:11px;">♥</span>날짜 클릭 시 표시/해제</span>';
     modal.appendChild(legend);
 
     const infoBox = document.createElement('div');
@@ -849,6 +865,10 @@
         }
         infoBox.appendChild(row);
       });
+    }
+
+    if (calSelectedDate && dateMap[calSelectedDate]) {
+      showCalDayInfo(calSelectedDate, dateMap[calSelectedDate]);
     }
   }
 
@@ -935,6 +955,7 @@
 
   function openTimelineModal() {
     timelineYear = null;
+    calSelectedDate = null;
     renderTimelineModal();
   }
 
@@ -1524,6 +1545,7 @@
 
   let visited = {};
   let visitDates = {};
+  let intimacyDates = [];
   let expandedYears = new Set();
 
   function deriveVisited() {
@@ -1615,6 +1637,21 @@
       if (res && res.value) visitDates = JSON.parse(res.value);
     } catch (e) { /* nothing saved remotely yet, keep local */ }
     deriveVisited();
+  }
+
+  async function mergeLatestIntimacy() {
+    try {
+      const res = await AppStorage.get(INTIMACY_KEY);
+      if (res && res.value) intimacyDates = JSON.parse(res.value);
+    } catch (e) { /* nothing saved remotely yet, keep local */ }
+  }
+
+  async function toggleIntimacy(dateStr) {
+    await mergeLatestIntimacy();
+    const idx = intimacyDates.indexOf(dateStr);
+    if (idx >= 0) intimacyDates.splice(idx, 1);
+    else intimacyDates.push(dateStr);
+    try { await AppStorage.set(INTIMACY_KEY, JSON.stringify(intimacyDates)); } catch (e) {}
   }
 
   async function addVisitDate(id, dateStr) {
@@ -2836,6 +2873,8 @@
       if (currentOpenPhotoId === id) {
         loadPhotosFor(id).then(p => renderPhotoModal(id, p));
       }
+    } else if (key === INTIMACY_KEY) {
+      intimacyDates = value ? JSON.parse(value) : [];
     }
   });
 
@@ -2845,6 +2884,7 @@
   AppStorage.tryAutoConnect();
   loadSettings();
   load().then(checkOnThisDay);
+  mergeLatestIntimacy();
 
   function checkOnThisDay() {
     const dismissKey = 'km-otd-dismissed-' + new Date().toISOString().slice(0, 10);
