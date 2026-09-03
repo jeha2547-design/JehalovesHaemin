@@ -1544,7 +1544,7 @@
       const g = groups[key];
       const regionId = (g.regionId && !g.needsReview) ? g.regionId : resolveRegionByName(g.regionInputEl ? g.regionInputEl.value : null) || g.regionId;
       const date = g.date || (g.dateInputEl ? g.dateInputEl.value : null);
-      const allPids = g.deduped.map(item => item.pid);
+      const allPids = g.items.map(item => item.pid);
 
       if (!regionId || !date) { skippedGroups++; continue; }
 
