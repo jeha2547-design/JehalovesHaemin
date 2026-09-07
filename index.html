@@ -1470,6 +1470,8 @@
       const deduped = dedupePhotoCandidates(g.items, 12).sort((a, b) => b.sharpness - a.sharpness);
       const preselected = pickDiverseTopK(deduped, MAX_PHOTOS, 10);
       g.deduped = deduped;
+      if (!g.mode) g.mode = 'recommended';
+      if (!g.checkedPids) g.checkedPids = new Set(preselected.map(item => item.pid));
 
       const card = document.createElement('div');
       card.style.cssText = 'border:1px solid ' + (g.needsReview ? 'var(--heart)' : 'var(--line)') + '; border-radius:10px; padding:10px; margin-bottom:10px;';
@@ -1514,10 +1516,40 @@
       }
       card.appendChild(headerRow);
 
+      // Mode toggle: recommended (auto-picked) vs manual (pick from all)
+      const modeRow = document.createElement('div');
+      modeRow.style.cssText = 'display:flex; gap:6px; margin-bottom:8px;';
+      const recBtn = document.createElement('button');
+      recBtn.textContent = '⭐ 추천 사진 (' + preselected.length + '장)';
+      const manualBtn = document.createElement('button');
+      manualBtn.textContent = '🖐️ 직접 선택 (' + deduped.length + '장 중)';
+      [recBtn, manualBtn].forEach(btn => {
+        btn.style.cssText = 'flex:1; padding:7px; border-radius:7px; font-size:11.5px; cursor:pointer;';
+      });
+      function styleModeButtons() {
+        const activeStyle = 'border:1px solid var(--ink); background:var(--ink); color:#fff; font-weight:700;';
+        const inactiveStyle = 'border:1px solid var(--line); background:#fff; color:var(--ink); font-weight:400;';
+        recBtn.style.cssText += g.mode === 'recommended' ? activeStyle : inactiveStyle;
+        manualBtn.style.cssText += g.mode === 'manual' ? activeStyle : inactiveStyle;
+      }
+      styleModeButtons();
+      recBtn.addEventListener('click', () => {
+        g.mode = 'recommended';
+        g.checkedPids = new Set(preselected.map(item => item.pid));
+        renderBulkReview(groups);
+      });
+      manualBtn.addEventListener('click', () => {
+        g.mode = 'manual';
+        renderBulkReview(groups);
+      });
+      modeRow.appendChild(recBtn);
+      modeRow.appendChild(manualBtn);
+      card.appendChild(modeRow);
+
+      const shownItems = g.mode === 'recommended' ? preselected : deduped;
       const grid = document.createElement('div');
       grid.style.cssText = 'display:grid; grid-template-columns:repeat(auto-fill,minmax(64px,1fr)); gap:6px;';
-      g.checkboxEls = [];
-      deduped.forEach((item) => {
+      shownItems.forEach((item) => {
         const wrap = document.createElement('label');
         wrap.style.cssText = 'position:relative; display:block; cursor:pointer;';
         const imgEl = document.createElement('img');
@@ -1530,18 +1562,30 @@
           warn.style.cssText = 'position:absolute; bottom:2px; left:2px; background:rgba(0,0,0,0.6); color:#fff; font-size:8.5px; padding:1px 5px; border-radius:999px;';
           wrap.appendChild(warn);
         }
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.checked = preselected.includes(item);
-        cb.style.cssText = 'position:absolute; top:4px; right:4px; width:16px; height:16px;';
-        wrap.appendChild(cb);
+        if (g.mode === 'manual') {
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = g.checkedPids.has(item.pid);
+          cb.style.cssText = 'position:absolute; top:4px; right:4px; width:16px; height:16px;';
+          cb.addEventListener('change', () => {
+            if (cb.checked) g.checkedPids.add(item.pid);
+            else g.checkedPids.delete(item.pid);
+          });
+          wrap.appendChild(cb);
+        } else {
+          const star = document.createElement('span');
+          star.textContent = '⭐';
+          star.style.cssText = 'position:absolute; top:2px; right:2px; font-size:11px; filter:drop-shadow(0 1px 1px rgba(0,0,0,0.5));';
+          wrap.appendChild(star);
+        }
         grid.appendChild(wrap);
-        g.checkboxEls.push(cb);
       });
       card.appendChild(grid);
       const groupHint = document.createElement('div');
       groupHint.className = 'km-photo-hint';
-      groupHint.textContent = '비슷한 사진은 자동으로 접었고, 선명한 사진 위주로 미리 체크해뒀어요. 필요하면 직접 바꿔주세요.';
+      groupHint.textContent = g.mode === 'recommended'
+        ? '선명하고 눈 뜬 사진 위주로 자동으로 골랐어요. 마음에 안 들면 "직접 선택"을 눌러 전체에서 고를 수 있어요.'
+        : '비슷한 사진은 자동으로 접었어요. 원하는 사진만 체크해주세요.';
       card.appendChild(groupHint);
       modal.appendChild(card);
     });
@@ -1568,7 +1612,7 @@
 
       if (!regionId || !date) { skippedGroups++; continue; }
 
-      const chosen = g.deduped.filter((item, idx) => g.checkboxEls[idx].checked);
+      const chosen = g.deduped.filter(item => g.checkedPids && g.checkedPids.has(item.pid));
       await addVisitDate(regionId, date);
 
       if (chosen.length > 0) {
