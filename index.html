@@ -292,6 +292,7 @@
   <div class="km-header-right">
     <button class="km-roulette-btn" id="km-roulette-btn">🎲 다음 여행지 뽑기</button>
     <button class="km-roulette-btn" id="km-ranking-btn">🏆 방문 랭킹</button>
+    <button class="km-roulette-btn" id="km-recap-btn">🎊 연말 정산</button>
     <button class="km-roulette-btn" id="km-timeline-btn">📅 타임라인</button>
     <button class="km-roulette-btn" id="km-badges-btn">🏅 업적</button>
     <button class="km-roulette-btn" id="km-bulk-upload-btn">📥 일괄 업로드</button>
@@ -518,6 +519,7 @@
   const statBarsEl = root.querySelector('#km-stat-bars');
   const rouletteBtn = root.querySelector('#km-roulette-btn');
   const rankingBtn = root.querySelector('#km-ranking-btn');
+  const recapBtn = root.querySelector('#km-recap-btn');
   const timelineBtn = root.querySelector('#km-timeline-btn');
   const badgesBtn = root.querySelector('#km-badges-btn');
   const bulkUploadBtn = root.querySelector('#km-bulk-upload-btn');
@@ -669,6 +671,206 @@
   }
 
   rankingBtn.addEventListener('click', openRankingModal);
+
+  // ---------- 연말 정산 ----------
+  let recapYear = null;
+  const ymd = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const dayDiff = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
+
+  function computeRecap(y) {
+    // y: '2026' 또는 'all'
+    const today = ymd(new Date());
+    const entries = [];
+    Object.keys(visitDates).forEach(id => (visitDates[id] || []).forEach(d => entries.push({ id: id, date: d })));
+    const firstSeen = {};
+    entries.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(e => { if (!firstSeen[e.id]) firstSeen[e.id] = e.date; });
+    const list = y === 'all' ? entries : entries.filter(e => e.date.slice(0, 4) === y);
+    let start, end;
+    if (y === 'all') { start = ymd(START_DATE); end = today; }
+    else {
+      start = (Number(y) === START_YEAR) ? ymd(START_DATE) : y + '-01-01';
+      end = (y === today.slice(0, 4)) ? today : y + '-12-31';
+    }
+    if (end < start) end = start;
+    const periodDays = dayDiff(start, end) + 1;
+    const days = [...new Set(list.map(e => e.date))].sort();
+    const regionCount = {};
+    list.forEach(e => { regionCount[e.id] = (regionCount[e.id] || 0) + 1; });
+    const regionIds = Object.keys(regionCount);
+    const newRegions = regionIds.filter(id => y === 'all' ? true : firstSeen[id].slice(0, 4) === y).length;
+    const sidoSet = new Set(regionIds.map(id => sidoGroupOf(id)));
+    const perMonth = {};
+    days.forEach(d => { const m = Number(d.slice(5, 7)); perMonth[m] = (perMonth[m] || 0) + 1; });
+    let bestMonth = null;
+    Object.keys(perMonth).forEach(m => { if (!bestMonth || perMonth[m] > perMonth[bestMonth]) bestMonth = m; });
+    let streak = 0, cur = 0, gap = 0, gapFrom = null, gapTo = null;
+    days.forEach((d, i) => {
+      if (i > 0) {
+        const g = dayDiff(days[i - 1], d);
+        cur = g === 1 ? cur + 1 : 1;
+        if (g - 1 > gap) { gap = g - 1; gapFrom = days[i - 1]; gapTo = d; }
+      } else cur = 1;
+      if (cur > streak) streak = cur;
+    });
+    const weekend = days.filter(d => { const w = new Date(d + 'T00:00:00').getDay(); return w === 0 || w === 6; }).length;
+    const hearts = intimacyDates.filter(d => y === 'all' || d.slice(0, 4) === y).length;
+    const top = regionIds.sort((a, b) => regionCount[b] - regionCount[a] || nameOf[a].localeCompare(nameOf[b], 'ko')).slice(0, 3)
+      .map(id => ({ id: id, count: regionCount[id] }));
+    return { start, end, periodDays, dayCount: days.length, visitCount: list.length, regionCount: regionIds.length,
+      newRegions, sidoCount: sidoSet.size, perMonth, bestMonth, streak, gap, gapFrom, gapTo,
+      weekend, hearts, top, every: days.length ? periodDays / days.length : null,
+      ongoing: y !== 'all' && end === today && today.slice(5) !== '12-31' };
+  }
+
+  function openRecapModal() {
+    const ys = [...new Set(Object.keys(visitDates).flatMap(id => (visitDates[id] || []).map(d => d.slice(0, 4))))].sort();
+    if (!recapYear || (recapYear !== 'all' && !ys.includes(recapYear))) recapYear = ys.length ? ys[ys.length - 1] : 'all';
+    renderRecapModal();
+  }
+
+  function renderRecapModal() {
+    modal.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'km-modal-head';
+    head.innerHTML = '<p class="km-modal-title">🎊 연말 정산</p>';
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'km-modal-close';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', closeModal);
+    head.appendChild(closeBtn);
+    modal.appendChild(head);
+
+    const ys = [...new Set(Object.keys(visitDates).flatMap(id => (visitDates[id] || []).map(d => d.slice(0, 4))))].sort();
+    if (!ys.length) {
+      const empty = document.createElement('div');
+      empty.className = 'km-empty';
+      empty.textContent = '아직 방문 날짜 기록이 없어요.\n지도를 클릭해서 날짜를 추가하면 정산할 수 있어요.';
+      modal.appendChild(empty);
+      modalOverlay.classList.add('open');
+      return;
+    }
+    const pillRow = document.createElement('div');
+    pillRow.className = 'km-years';
+    pillRow.style.margin = '0 0 14px';
+    ys.concat(['all']).forEach(y => {
+      const pill = document.createElement('div');
+      pill.className = 'km-year-pill' + (recapYear === y ? ' active' : '');
+      if (y !== 'all') {
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.style.background = colorForYear(Number(y));
+        pill.appendChild(dot);
+      }
+      pill.appendChild(document.createTextNode(y === 'all' ? '전체' : y + '년'));
+      pill.addEventListener('click', () => { recapYear = y; renderRecapModal(); });
+      pillRow.appendChild(pill);
+    });
+    modal.appendChild(pillRow);
+
+    const s = computeRecap(recapYear);
+    const label = recapYear === 'all' ? '지금까지' : recapYear + '년';
+    const el = (tag, css, text) => { const e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; };
+
+    // hero
+    const hero = el('div', 'border:1px solid var(--heart); background:#FFF; border-radius:12px; padding:16px 14px; text-align:center; margin-bottom:12px;');
+    hero.appendChild(el('div', 'font-size:12px; color:var(--muted); margin-bottom:6px;', label + ', 우리는'));
+    const big = s.every == null ? '-' : (s.every < 10 ? s.every.toFixed(1) : String(Math.round(s.every)));
+    hero.appendChild(el('div', 'font-size:26px; font-weight:800; color:var(--heart); line-height:1.25;', '💗 ' + big + '일에 한 번'));
+    hero.appendChild(el('div', 'font-size:12px; color:var(--ink); margin-top:6px;',
+      formatDateKrFull(s.start) + ' ~ ' + formatDateKrFull(s.end) + ' (' + s.periodDays + '일) 중 ' + s.dayCount + '일 데이트했어요'));
+    modal.appendChild(hero);
+
+    // stat grid
+    const stats = [
+      ['📅', '데이트한 날', s.dayCount + '일'],
+      ['👣', '방문 횟수', s.visitCount + '회'],
+      ['🗺️', '다녀온 지역', s.regionCount + '곳'],
+      ['✨', recapYear === 'all' ? '전체 지역 달성' : '새로 가본 지역', recapYear === 'all' ? s.regionCount + ' / ' + total : s.newRegions + '곳'],
+      ['🧭', '다녀온 시·도', s.sidoCount + ' / ' + allSidoCodes.size],
+      ['🔥', '최장 연속 데이트', s.streak + '일'],
+      ['🎒', '주말 비율', s.dayCount ? Math.round(s.weekend / s.dayCount * 100) + '%' : '-'],
+      ['💗', '하트', s.hearts + '번']
+    ];
+    const grid = el('div', 'display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px; margin-bottom:12px;');
+    stats.forEach(([ic, lb, val]) => {
+      const c = el('div', 'border:1px solid var(--line); border-radius:10px; padding:10px 8px; text-align:center; background:#FFF;');
+      c.appendChild(el('div', 'font-size:18px;', ic));
+      c.appendChild(el('div', 'font-size:10.5px; color:var(--muted); margin:3px 0;', lb));
+      c.appendChild(el('div', 'font-size:15px; font-weight:700; color:var(--ink);', val));
+      grid.appendChild(c);
+    });
+    modal.appendChild(grid);
+
+    // top places
+    if (s.top.length) {
+      const box = el('div', 'border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:#FFF; margin-bottom:12px;');
+      box.appendChild(el('div', 'font-size:12px; font-weight:700; margin-bottom:6px;', '가장 많이 간 곳'));
+      const medals = ['🥇', '🥈', '🥉'];
+      s.top.forEach((r, i) => {
+        const row = el('div', 'display:flex; gap:8px; font-size:12px; padding:2px 0;');
+        row.appendChild(el('span', '', medals[i]));
+        const nm = el('span', 'flex:1; cursor:pointer;', nameOf[r.id]);
+        nm.addEventListener('click', () => openPhotoModal(r.id));
+        row.appendChild(nm);
+        row.appendChild(el('span', 'color:var(--muted);', r.count + '회'));
+        box.appendChild(row);
+      });
+      modal.appendChild(box);
+    }
+
+    // monthly bars
+    if (recapYear !== 'all') {
+      const box = el('div', 'border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:#FFF; margin-bottom:12px;');
+      box.appendChild(el('div', 'font-size:12px; font-weight:700; margin-bottom:8px;', '월별 데이트한 날'));
+      const maxV = Math.max(1, ...Object.values(s.perMonth));
+      const bars = el('div', 'display:flex; align-items:flex-end; gap:4px; height:80px;');
+      for (let m = 1; m <= 12; m++) {
+        const v = s.perMonth[m] || 0;
+        const col = el('div', 'flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; font-size:9px; color:var(--muted);');
+        col.appendChild(el('div', '', v ? String(v) : ''));
+        col.appendChild(el('div', 'width:100%; border-radius:3px 3px 0 0; background:' + (String(m) === String(s.bestMonth) ? 'var(--heart)' : colorForYear(Number(recapYear))) + '; height:' + (v ? Math.max(4, Math.round(v / maxV * 56)) : 1) + 'px; opacity:' + (v ? 1 : 0.25) + ';'));
+        bars.appendChild(col);
+      }
+      box.appendChild(bars);
+      const lab = el('div', 'display:flex; gap:4px; margin-top:3px;');
+      for (let m = 1; m <= 12; m++) lab.appendChild(el('div', 'flex:1; text-align:center; font-size:9px; color:var(--muted);', m + '월'));
+      box.appendChild(lab);
+      if (s.bestMonth) box.appendChild(el('div', 'font-size:11px; color:var(--ink); margin-top:8px;', '가장 바쁜 달은 ' + s.bestMonth + '월 (' + s.perMonth[s.bestMonth] + '일)'));
+      modal.appendChild(box);
+    }
+
+    // longest gap
+    if (s.gap > 0) {
+      modal.appendChild(el('div', 'font-size:11.5px; color:var(--ink); margin-bottom:12px;',
+        '⏳ 가장 오래 못 만난 기간: ' + s.gap + '일 (' + formatDateKrFull(s.gapFrom) + ' → ' + formatDateKrFull(s.gapTo) + ')'));
+    }
+
+    // vs previous year
+    if (recapYear !== 'all' && ys.includes(String(Number(recapYear) - 1))) {
+      const p = computeRecap(String(Number(recapYear) - 1));
+      const box = el('div', 'border:1px dashed var(--heart); border-radius:10px; padding:10px 12px; background:#FFF; margin-bottom:12px;');
+      box.appendChild(el('div', 'font-size:12px; font-weight:700; margin-bottom:6px;', (Number(recapYear) - 1) + '년과 비교'));
+      const diff = (a, b, unit) => { const d = a - b; return (d > 0 ? '▲ +' : d < 0 ? '▼ ' : '＝ ') + (d === 0 ? '같아요' : d + unit); };
+      const rate = (v) => v == null ? '-' : (v < 10 ? v.toFixed(1) : Math.round(v)) + '일에 한 번';
+      [['만나는 주기', rate(p.every) + ' → ' + rate(s.every)],
+       ['데이트한 날', p.dayCount + '일 → ' + s.dayCount + '일 (' + diff(s.dayCount, p.dayCount, '일') + ')'],
+       ['다녀온 지역', p.regionCount + '곳 → ' + s.regionCount + '곳 (' + diff(s.regionCount, p.regionCount, '곳') + ')']
+      ].forEach(([k, v]) => {
+        const row = el('div', 'display:flex; justify-content:space-between; gap:8px; font-size:11.5px; padding:2px 0;');
+        row.appendChild(el('span', 'color:var(--muted);', k));
+        row.appendChild(el('span', 'color:var(--ink); text-align:right;', v));
+        box.appendChild(row);
+      });
+      if (Number(p.start.slice(0, 4)) === START_YEAR) box.appendChild(el('div', 'font-size:10.5px; color:var(--muted); margin-top:6px;', '※ ' + START_YEAR + '년은 ' + (START_DATE.getMonth() + 1) + '월 ' + START_DATE.getDate() + '일부터 시작해서 기간이 짧아요. 만나는 주기로 비교하는 게 더 정확해요.'));
+      modal.appendChild(box);
+    }
+
+    modal.appendChild(el('div', 'font-size:10.5px; color:var(--muted); line-height:1.5;',
+      (s.ongoing ? '올해는 아직 진행 중이라 오늘까지 기준이에요. ' : '') + '앱에 기록한 날짜만 집계해요. 기록하지 않은 날은 포함되지 않아요.'));
+    modalOverlay.classList.add('open');
+  }
+
+  recapBtn.addEventListener('click', openRecapModal);
 
   // ---------- Timeline ----------
   let timelineYear = null;
